@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any
 
 from homeassistant.components.sensor import (SensorDeviceClass, SensorEntity,
@@ -96,7 +97,14 @@ class EPBEnergySensor(EPBSensorBase):
 
 
 class EPBCostSensor(EPBSensorBase):
-    """Sensor for EPB month-to-date energy cost."""
+    """Sensor for EPB month-to-date energy cost.
+
+    Monetary sensors can't use ``total_increasing``, so this is ``total``
+    and reports ``last_reset`` (the start of the billing month). Without
+    it, Home Assistant's statistics treat each monthly drop back to ~$0 as
+    a negative cost, which shows up as a large credit in the Energy
+    Dashboard on the 1st of every month.
+    """
 
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_state_class = SensorStateClass.TOTAL
@@ -123,6 +131,18 @@ class EPBCostSensor(EPBSensorBase):
 
         cost = self.coordinator.data[self.account_id].get("cost")
         return float(cost) if cost is not None else None
+
+    @property
+    def last_reset(self) -> datetime | None:
+        """Return the start of the month the month-to-date cost covers."""
+        if not self.coordinator.data or self.account_id not in self.coordinator.data:
+            return None
+
+        account_data = self.coordinator.data[self.account_id]
+        if account_data.get("cost") is None:
+            return None
+        period_start: datetime | None = account_data.get("period_start")
+        return period_start
 
 
 class EPBDailyEnergySensor(EPBSensorBase):

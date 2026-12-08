@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Fixed the Energy Dashboard showing a large negative cost (a "credit" roughly equal to the previous month's bill) on the 1st of every month. `EPB Cost` is a month-to-date total with `state_class: total`, but it never reported `last_reset`, so Home Assistant's statistics recorded each monthly drop back to ~$0 as negative spending. The sensor now reports `last_reset` as midnight on the 1st of the billing month.
+- The billing month (and so the reset time) is now worked out in EPB's time zone (America/New_York) instead of the Home Assistant server's local time, matching the `zone_id` already sent to EPB.
+
+### Upgrade note
+- On the first update after upgrading, Home Assistant starts tracking the reset and counts the current month-to-date cost once more, so that month's cost in the Energy Dashboard is overstated by that amount. To correct it, use **Developer Tools → Statistics**, find `EPB Cost`, and adjust the sum at the hour you upgraded. Past negative spikes can be corrected the same way.
+
 ## [1.0.7] - 2026-11-16
 
 ### Fixed

@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator
 from unittest.mock import AsyncMock, Mock, patch
+from zoneinfo import ZoneInfo
 
 import aiohttp
 import pytest
@@ -103,6 +104,43 @@ async def test_get_usage_data_success(mock_session: AsyncMock) -> None:
     assert result["daily_kwh"] == 100.0  # Today's usage
     assert result["daily_cost"] == 12.34  # Today's cost
     mock_session.post.assert_called_once()
+
+
+async def test_get_usage_data_period_start_uses_epb_local_month(
+    mock_session: AsyncMock,
+) -> None:
+    """The month and its reset time follow EPB's time zone, not the server's.
+
+    2026-12-01 03:30 UTC is still November 30 in Chattanooga, so the request
+    must ask for November and period_start must be November 1 local time.
+    """
+    mock_response = AsyncMock()
+    mock_response.status = 200
+    mock_response.json.return_value = {
+        "interval_a_totals": {"pos_kwh": "1081", "pos_wh_est_cost": "138.97"},
+        "data": [],
+    }
+    mock_session.post.return_value.__aenter__.return_value = mock_response
+
+    class FrozenDateTime(datetime):
+        """datetime whose now() is pinned to 2026-12-01 03:30 UTC."""
+
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
+            return datetime(2026, 12, 1, 3, 30, tzinfo=timezone.utc).astimezone(tz)
+
+    client = EPBApiClient("test@example.com", "password", mock_session)
+    client._token = "test-token"
+
+    with patch("custom_components.epb.api.datetime", FrozenDateTime):
+        result = await client.get_usage_data("123", "456")
+
+    payload = mock_session.post.call_args.kwargs["json"]
+    assert payload["usage_year"] == 2026
+    assert payload["usage_month"] == 11
+    eastern = ZoneInfo("America/New_York")
+    assert result["period_start"] == datetime(2026, 11, 1, tzinfo=eastern)
+    assert result["period_start"].utcoffset() is not None
 
 
 async def test_get_usage_data_missing_totals_returns_none(

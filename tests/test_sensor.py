@@ -1,6 +1,8 @@
 """Test EPB sensors."""
 
+from datetime import datetime
 from unittest.mock import AsyncMock, Mock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.const import (CONF_PASSWORD, CONF_USERNAME, CURRENCY_DOLLAR,
@@ -18,6 +20,8 @@ from custom_components.epb.sensor import (EPBCostSensor, EPBDailyCostSensor,
 
 pytestmark = pytest.mark.asyncio
 
+PERIOD_START = datetime(2026, 12, 1, tzinfo=ZoneInfo("America/New_York"))
+
 
 @pytest.fixture
 def mock_coordinator() -> Mock:
@@ -29,6 +33,7 @@ def mock_coordinator() -> Mock:
             "cost": 62.50,  # Month-to-date cost
             "daily_kwh": 40.0,  # Today's usage
             "daily_cost": 5.00,  # Today's cost
+            "period_start": PERIOD_START,  # Start of the billing month
         }
     }
     coordinator.account_links = [
@@ -73,6 +78,19 @@ def test_cost_sensor(mock_coordinator: Mock) -> None:
     assert sensor.name == "EPB Cost 123"
     assert sensor.available is True
     assert sensor.native_value == 62.50  # Month-to-date total
+    # Monetary sensors must use state_class total with last_reset, or HA
+    # records each monthly reset as a negative cost.
+    assert sensor.state_class == "total"
+    assert sensor.last_reset == PERIOD_START
+
+
+def test_cost_sensor_last_reset_none_without_cost(mock_coordinator: Mock) -> None:
+    """last_reset is only reported alongside a cost value."""
+    mock_coordinator.data["123"]["cost"] = None
+    sensor = EPBCostSensor(mock_coordinator, "123")
+
+    assert sensor.native_value is None
+    assert sensor.last_reset is None
 
 
 def test_daily_energy_sensor(mock_coordinator: Mock) -> None:
@@ -116,6 +134,7 @@ def test_sensor_unavailable(mock_coordinator: Mock) -> None:
     # With empty data, we expect None
     assert energy_sensor.native_value is None
     assert cost_sensor.native_value is None
+    assert cost_sensor.last_reset is None
     assert daily_energy_sensor.native_value is None
     assert daily_cost_sensor.native_value is None
 

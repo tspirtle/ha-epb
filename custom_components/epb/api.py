@@ -9,6 +9,7 @@ import logging
 import time
 from datetime import datetime
 from typing import Any, Awaitable, Callable, Dict, Optional, TypedDict, cast
+from zoneinfo import ZoneInfo
 
 from aiohttp import ClientError, ClientSession
 from multidict import CIMultiDict
@@ -23,6 +24,12 @@ LOGIN_PATH = "/web/api/v2/login/"
 EXPIRY_MARGIN_SECONDS = 120
 # Don't attempt a refresh with a refresh token this close to its expiry.
 REFRESH_MARGIN_SECONDS = 30
+
+# EPB bills and reports usage in Chattanooga local time, so "this month"
+# (and the month-to-date reset) follows America/New_York regardless of the
+# Home Assistant server's own time zone.
+EPB_TIME_ZONE_NAME = "America/New_York"
+EPB_TIME_ZONE = ZoneInfo(EPB_TIME_ZONE_NAME)
 
 # Called with the current token dict whenever tokens change, so they can be
 # persisted and reused across Home Assistant restarts / reloads.
@@ -478,7 +485,9 @@ class EPBApiClient:
             gis_id: The optional GIS ID for the account
 
         Returns:
-            A dictionary containing kwh and cost values
+            A dictionary containing kwh and cost values, plus
+            ``period_start``: midnight on the first day of the month the
+            month-to-date totals cover (time-zone aware, EPB local time).
 
         Raises:
             EPBAuthError: If authentication fails
@@ -486,15 +495,21 @@ class EPBApiClient:
         """
         url = f"{self.base_url}/web/api/v1/usage/power/permanent/compare/daily"
 
-        date = datetime.now()
+        date = datetime.now(EPB_TIME_ZONE)
         payload = {
             "account_number": account_id,
             "gis_id": gis_id,
-            "zone_id": "America/New_York",
+            "zone_id": EPB_TIME_ZONE_NAME,
             "usage_year": date.year,
             "usage_month": date.month,
         }
         _LOGGER.debug("Usage data payload: %s", payload)
 
         data = await self._api_request("POST", url, payload, "usage data")
-        return self._extract_usage_data(data)
+        result = self._extract_usage_data(data)
+        # Taken from the same date as the request, so the reset time always
+        # matches the month the totals belong to (never a poll early or late).
+        result["period_start"] = datetime(
+            date.year, date.month, 1, tzinfo=EPB_TIME_ZONE
+        )
+        return result
